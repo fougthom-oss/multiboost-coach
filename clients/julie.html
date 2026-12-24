@@ -2592,7 +2592,7 @@ function drawScene(ctx, type, phase, az, el, zoom) {
     for (var i = views.length - 1; i >= 0; i--) if (!views[i].canvas.isConnected) { if (io) io.unobserve(views[i].canvas); views.splice(i, 1); }
     /* au plus 16 ms par image : les vignettes restantes passent en premier à l'image suivante */
     var vis = views.filter(function (v) { return v.visible; }), deb = performance.now(), k;
-    if (document.querySelector('dialog[open] canvas')) vis = [];
+    if (document.querySelector('dialog[open]')) vis = vis.filter(function (v) { return v.canvas.closest('dialog[open]'); }); /* fenêtre ouverte : seules ses vignettes s'animent */
     for (k = 0; k < vis.length; k++) { renderView(vis[(tour + k) % vis.length], now); if (performance.now() - deb > 16) { k++; break; } }
     tour = vis.length ? (tour + k) % vis.length : 0;
     if (!views.length) running = false;
