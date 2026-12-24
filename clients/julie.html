@@ -1472,6 +1472,7 @@ body.on-accueil .prog-wrap > .hero { display: none; }
 .btn, .icon-btn, .chip-btn, .nf-tile, .client-card { touch-action: manipulation; }
 .btn:active, .icon-btn:active, .nf-tile:active { transform: scale(.98); }
 .nb-vig { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--ink); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; margin-bottom: 12px; }
+.client-file .hero-facts > span:has(> [data-edit]:empty) { display: none; }
 .nb-vig ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 </style></head><body class="page-program client-mode"><template id="mb-client-tpl">
 <header class="prog-top"><div class="prog-top-in">
@@ -8441,11 +8442,41 @@ MB.LIVE_GS = window.MB_LIVE_GS || '';
     Object.keys(st0.feedback || {}).forEach(function (k) { var f = st0.feedback[k] || {}; fb[k] = { level: f.level || 0, notes: String(f.notes || '').slice(0, 600), at: f.at || 0 }; });
     var noms = {}; (p.freeSessions || []).forEach(function (s) { noms[s.id] = String(s.centerBanner || '') + (s.duration ? ' · ' + s.duration + ' min' : ''); });
     var free = (st0.freeDone || []).map(function (id) { return { id: id, t: String(noms[id] || '').slice(0, 60), at: (st0.freeAt || {})[id] || 0 }; });
-    return { completed: (st0.completed || []).slice(), free: free, feedback: fb, total: (p.sessions || []).length, titles: titles, nutri: nutri, opened: L.opened || 0, cycle: p.cycleId || '', cycleTitle: p.programName || '' };
+    var sb = st0.syncBase, cy = p.cycleId || '';
+    return { base: sb ? { c: sb.k === cy ? sb.c : null, l: sb.l } : undefined, fini: ((st0.cycles && st0.cycles.history) || []).slice(-3).map(function (h) { return { k: h.id, c: h.completed || [] }; }),
+      completed: (st0.completed || []).slice(), free: free, feedback: fb, total: (p.sessions || []).length, titles: titles, nutri: nutri, opened: L.opened || 0, cycle: p.cycleId || '', cycleTitle: p.programName || '' };
   }
+  /* Synchronisation : le suivi répond avec les coches faites sur les autres appareils du client */
+  var dernier = 0;
+  function str(l) { return (l || []).map(String); }
+  function recevoir(e, envoi) {
+    if (!e || !st0 || e.k !== ((st0.program && st0.program.cycleId) || '')) return;
+    var fusion = function (local, avant, dist, sup, ajout, retrait) {
+      var loc = str(local), n = 0, depuis = loc.filter(function (x) { return avant.indexOf(x) === -1; }), otes = avant.filter(function (x) { return loc.indexOf(x) === -1; });
+      dist.forEach(function (x) { if (loc.indexOf(String(x)) === -1 && otes.indexOf(String(x)) === -1) { ajout(x); n++; } });
+      sup.forEach(function (x) { if (loc.indexOf(String(x)) !== -1 && depuis.indexOf(String(x)) === -1) { retrait(String(x)); n++; } });
+      return n;
+    };
+    var sup = e.sup || {}, at = {}; (e.l || []).forEach(function (x) { at[x.id] = x.at; });
+    st0.completed = st0.completed || []; st0.freeDone = st0.freeDone || []; st0.freeAt = st0.freeAt || {}; st0.doneAt = st0.doneAt || {};
+    var n = fusion(st0.completed, str(envoi.completed), e.c || [], sup.c || [], function (x) { st0.completed.push(x); }, function (x) { st0.completed = st0.completed.filter(function (y) { return String(y) !== x; }); delete st0.doneAt[x]; }) +
+      fusion(st0.freeDone, envoi.free.map(function (x) { return String(x.id); }), (e.l || []).map(function (x) { return x.id; }), sup.l || [], function (x) { st0.freeDone.push(x); if (at[x]) st0.freeAt[x] = at[x]; }, function (x) { st0.freeDone = st0.freeDone.filter(function (y) { return String(y) !== x; }); delete st0.freeAt[x]; });
+    st0.syncBase = { k: e.k, c: str(e.c), l: Object.keys(at) };
+    if (L.onSync) L.onSync(n);
+  }
+  function parler(url, body) {
+    return fetch(url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+  function lire() {
+    var cfg = st0 && L.cfgOf(st0.program); if (!cfg) return; dernier = Date.now();
+    var s = snap(); parler(cfg.url, { action: 'pull', token: cfg.token, cycle: s.cycle }).then(function (j) { if (j && j.ok) recevoir(j.etat, s); }).catch(function () {});
+  }
+  L.resync = function () { if (L.apercu) lire(); else schedule(300); };
   function send() {
     var cfg = st0 && L.cfgOf(st0.program); if (!cfg) return;
-    post(cfg.url, { action: 'push', token: cfg.token, snap: snap() }).then(function () {
+    timer = null; dernier = Date.now(); var envoi = snap();
+    parler(cfg.url, { action: 'push', token: cfg.token, snap: envoi }).then(function (j) {
+      if (j && j.ok) try { recevoir(j.etat, envoi); } catch (e) { if (window.console) console.warn('synchro', e); }
       try { localStorage.removeItem('mb_live_pending'); } catch (e) {}
       var k = 'mb_live_info_' + cfg.token;
       try { if (!localStorage.getItem(k)) { localStorage.setItem(k, '1'); MB.ui.toast('Suivi en direct activé : vos séances, ressentis et repas notés sont transmis automatiquement à votre coach.'); } } catch (e) {}
@@ -8455,7 +8486,10 @@ MB.LIVE_GS = window.MB_LIVE_GS || '';
   L.start = function (st) {
     st0 = st;
     if (!L.cfgOf(st.program)) return;
+    /* Aperçu du coach (…/page.html?apercu) : on lit les coches, on n'envoie rien */
+    if (/[?&]apercu\b/.test(location.search)) { L.apercu = true; MB.ui.toast('Aperçu coach : rien n’est envoyé au suivi.', 'info'); lire(); return; }
     L.active = true; L.opened = Date.now();
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && Date.now() - dernier > 20000) schedule(300); });
     window.addEventListener('online', function () { schedule(800); });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && timer) { clearTimeout(timer); send(); } });
     if (st.program.nutri && MB.nutri) MB.nutri.logLoad(MB.nutri.logKey(st.program)).then(function (log) { L.nutriFromLog(st.program, log); }).catch(function () {});
@@ -9069,6 +9103,20 @@ var MBClient = (function () {
     if (isCoachFile) {
       try { if (window.opener) window.opener.postMessage({ mb: 'sync', sourceId: D.sourceId, data: MB.clone(st) }, '*'); } catch (e) {}
     }
+  }
+  /* Coches reçues d'un autre appareil : enregistrées sans renvoi, puis affichées */
+  function onSync(n) {
+    try { localStorage.setItem(key, JSON.stringify(st)); } catch (e) {}
+    if (!n) return;
+    var maj = function () {
+      if (MB.cycles && MB.cycles.maybeAdvance(st)) { idx = 0; week = (st.program.sessions[0] || {}).week || 1; try { localStorage.setItem(key, JSON.stringify(st)); } catch (e) {} renderAll(); if (MB.live.resync) MB.live.resync(); return; }
+      if (view !== 'jour' && st.program.sessions[idx] && st.completed.map(String).indexOf(String(st.program.sessions[idx].id)) !== -1) { idx = MB.nextSessionIndex(st.program, st.completed); week = (st.program.sessions[idx] || {}).week || week; }
+      renderHome(); renderHero(); renderDay(); renderMonth(); renderWeek(); if (view === 'libres') renderFree();
+    };
+    /* ne pas interrompre une saisie en cours */
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.addEventListener('blur', function () { setTimeout(maj, 50); }, { once: true }); else maj();
+    MB.ui.toast('Vos coches sont à jour sur cet appareil.', 'info');
   }
   var saveT = null;
   function changed() { clearTimeout(saveT); saveT = setTimeout(persist, 400); }
@@ -9785,7 +9833,7 @@ var MBClient = (function () {
     try { if (!isCoachFile && loc && loc.doneAt && !st.doneAt) st.doneAt = Object.assign({}, loc.doneAt); if (!isCoachFile && loc && loc.cycleStart) st.cycleStart = loc.cycleStart; } catch (e) {}
     try { if (!isCoachFile && MB.cycles) MB.cycles.resolve(st, D, loc, !!(loc && loc.fileStamp && loc.fileStamp === D.savedAt)); } catch (e) { if (window.console) console.warn('cycles', e); }
     /* Séances libres faites : relues à chaque ouverture (avant, les coches disparaissaient au rechargement) */
-    try { if (!isCoachFile && loc) { st.freeDone = (loc.freeDone || []).slice(); st.freeAt = Object.assign({}, loc.freeAt || {}); } } catch (e) {}
+    try { if (!isCoachFile && loc) { st.freeDone = (loc.freeDone || []).slice(); st.freeAt = Object.assign({}, loc.freeAt || {}); if (loc.syncBase) st.syncBase = loc.syncBase; } } catch (e) {}
     st.fileStamp = D.savedAt || 0;
     st.doneAt = st.doneAt || {};
     idx = MB.nextSessionIndex(st.program, st.completed);
@@ -9795,7 +9843,7 @@ var MBClient = (function () {
     $('#prog-foot').textContent = MB.BRAND.name + ' · ' + MB.BRAND.tagline + ' · Programme préparé par ' + ((D.coach && D.coach.name) || 'votre coach');
     if (!isCoachFile && D.coach && MB.phoneIntl(D.coach.phone)) { var wl = MB.h('<p style="margin-top:8px"><a target="_blank" rel="noopener noreferrer"></a></p>'); var wa = $('a', wl); wa.href = MB.waLink(D.coach.phone); wa.textContent = 'Une question ? Écrire à ' + (D.coach.name || 'votre coach') + ' sur WhatsApp'; $('#prog-foot').appendChild(wl); }
     bind();
-    try { if (!isCoachFile && MB.live && MB.live.start) { MB.live.fileLive = D.program.live || null; MB.live.start(st); } } catch (e) {}
+    try { if (!isCoachFile && MB.live && MB.live.start) { MB.live.onSync = onSync; MB.live.fileLive = D.program.live || null; MB.live.start(st); } } catch (e) {}
     MB.timerButton($('#timer-host'));
     if (isCoachFile) MB.chat({ getProgram: function () { return st.program; }, setProgram: function (p) { st.program = MB.normalizeProgram(p); }, onApplied: function () { changed(); renderAll(); } });
     setMode(isCoachFile);
