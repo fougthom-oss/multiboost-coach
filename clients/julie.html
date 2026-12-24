@@ -472,6 +472,34 @@ dialog.modal::backdrop { background: rgba(8, 20, 18, .55); backdrop-filter: blur
 .viewer-stage { position: relative; border-radius: 14px; overflow: hidden; background: radial-gradient(120% 90% at 50% 15%, var(--stage) 0%, var(--stage-2) 100%); min-height: 380px; }
 .viewer-canvas { width: 100%; height: 100%; min-height: 380px; display: block; cursor: grab; touch-action: none; }
 .viewer-canvas:active { cursor: grabbing; }
+@media (max-width: 1100px) {
+  .viewer { grid-template-columns: minmax(0, 1fr); }
+  .viewer-stage { min-height: 0; display: flex; flex-direction: column; }
+  .viewer-stage .viewer-canvas { height: 54vh; height: 54svh; min-height: 260px; }
+  .viewer-stage .viewer-hint { position: static; order: 1; text-align: center; padding: 4px 10px; margin: 0; }
+  .viewer-stage .viewer-tools { position: static; order: 2; flex-wrap: nowrap; overflow-x: auto; padding: 6px 10px 12px; scrollbar-width: none; }
+  .viewer-stage .viewer-tools::-webkit-scrollbar { display: none; }
+  .viewer-tools .chip-btn { flex: 0 0 auto; min-height: 44px; padding-inline: 14px; }
+}
+@media (max-width: 640px) {
+  dialog.modal.modal-viewer { width: 100vw; max-width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; border-radius: 0; }
+  .modal-viewer .modal-inner { max-height: none; height: 100%; }
+  .modal-viewer .modal-head { padding: max(10px, env(safe-area-inset-top, 0px)) 14px 8px; }
+  .modal-viewer .modal-title { font-size: 21px; line-height: 1.2; }
+  .modal-viewer .modal-body { padding: 0 14px max(18px, env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .viewer { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .viewer-stage .viewer-canvas { height: 56svh; min-height: 170px; }
+}
+/* Doigts : cibles de 44 px */
+@media (pointer: coarse), (max-width: 760px) {
+  .page-program #libres-cats button { min-height: 44px; }
+  .page-program .theme-switch::after { content: ''; position: absolute; inset: -8px -4px; }
+  .page-program input[type="time"] { min-height: 44px; font-size: 16px; }
+  .page-program input[type="range"] { min-height: 36px; }
+  .page-program #prog-foot a { display: inline-block; padding: 14px 6px; }
+}
 .viewer-tools { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
 .viewer-hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--ink-3); }
 .viewer-info { display: grid; gap: 8px; align-content: start; }
@@ -2447,9 +2475,12 @@ function drawScene(ctx, type, phase, az, el, zoom) {
     ctx.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     ctx.renderer.setSize(w, h, false);
     var st = { type: MOVES[type] ? type : DEFAULT_TYPE, az: (getMove(type)).az, el: getMove(type).el || 12, auto: true, playing: true, phase: 0, drag: null, alive: true, last: performance.now(), zoom: vopts.zoom || 1 };
-    function onDown(e) { st.drag = { x: e.clientX, y: e.clientY, az: st.az, el: st.el }; st.auto = false; canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId); }
-    function onMove(e) { if (!st.drag) return; st.az = st.drag.az - (e.clientX - st.drag.x) * 0.5; st.el = clamp(st.drag.el + (e.clientY - st.drag.y) * 0.3, -5, 70); }
-    function onUp() { st.drag = null; }
+    var doigts = {}, pince = null;
+    function ecart() { var k = Object.keys(doigts); return k.length < 2 ? 0 : Math.hypot(doigts[k[0]].x - doigts[k[1]].x, doigts[k[0]].y - doigts[k[1]].y); }
+    function onDown(e) { doigts[e.pointerId] = { x: e.clientX, y: e.clientY }; var d0 = ecart(); if (d0) { pince = { d: d0, z: st.zoom }; st.drag = null; st.auto = false; canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId); return; } st.drag = { x: e.clientX, y: e.clientY, az: st.az, el: st.el }; st.auto = false; canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId); }
+    function onMove(e) { if (doigts[e.pointerId]) doigts[e.pointerId] = { x: e.clientX, y: e.clientY }; if (pince) { var d1 = ecart(); if (d1) st.zoom = clamp(pince.z * pince.d / d1, 0.45, 1.6); return; } if (!st.drag) return; st.az = st.drag.az - (e.clientX - st.drag.x) * 0.5; st.el = clamp(st.drag.el + (e.clientY - st.drag.y) * 0.3, -5, 70); }
+    function onUp(e) { if (e) delete doigts[e.pointerId]; if (!ecart()) pince = null; st.drag = null; }
+    window.addEventListener('pointercancel', onUp);
     function onWheel(e) { e.preventDefault(); st.zoom = clamp(st.zoom * (e.deltaY > 0 ? 1.08 : 0.93), 0.6, 1.6); }
     canvas.addEventListener('pointerdown', onDown); window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
     if (vopts.wheel !== false) canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -2477,7 +2508,7 @@ function drawScene(ctx, type, phase, az, el, zoom) {
       view: function (name) { st.auto = false; st.el = name === 'top' ? 60 : 10; st.az = name === 'front' ? 0 : name === 'side' ? 90 : name === 'back' ? 180 : MOVES[st.type].az; },
       destroy: function () {
         st.alive = false;
-        canvas.removeEventListener('pointerdown', onDown); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
+        canvas.removeEventListener('pointerdown', onDown); window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
         try { ctx.renderer.dispose(); ctx.renderer.forceContextLoss(); } catch (e) {}
         var k = allCtx.indexOf(ctx); if (k !== -1) allCtx.splice(k, 1);
       }
@@ -6023,14 +6054,14 @@ MB.viewer = {
     var ctl = null;
     var body = MB.h('<div class="viewer"><div class="viewer-stage"><canvas class="viewer-canvas"></canvas>' +
       '<div class="viewer-tools"><button type="button" class="chip-btn" data-v="front">Face</button><button type="button" class="chip-btn" data-v="side">Profil</button><button type="button" class="chip-btn" data-v="back">Dos</button><button type="button" class="chip-btn" data-v="top">Dessus</button><button type="button" class="chip-btn" data-spin>' + MB.icon('rotate') + 'Rotation</button><button type="button" class="chip-btn" data-play>' + MB.icon('pause') + 'Pause</button></div>' +
-      '<p class="viewer-hint">Faites glisser pour tourner autour du mouvement, molette pour zoomer.</p></div>' +
+      '<p class="viewer-hint">' + (window.matchMedia && matchMedia('(pointer: coarse)').matches ? 'Glissez pour tourner, pincez à deux doigts pour zoomer.' : 'Faites glisser pour tourner autour du mouvement, molette pour zoomer.') + '</p></div>' +
       '<div class="viewer-info"><span class="tag"></span><p class="viewer-presc"></p><div class="viewer-muscles"></div><div class="viewer-card"><h4>Placement &amp; trajectoire</h4><p class="cue"></p></div><div class="viewer-card is-safe"><h4>Précautions</h4><p class="safe"></p></div>' +
       '<a class="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer">' + MB.icon('external') + '<span>Fiche ExRx.net</span></a></div></div>');
     MB.$('.tag', body).textContent = x.cat;
     var pr = MB.$('.viewer-presc', body); if (prescription) pr.textContent = prescription; else pr.remove();
     var vm = MB.$('.viewer-muscles', body);
     String(x.muscles).split(',').forEach(function (m) { var s = document.createElement('span'); s.textContent = m.trim(); vm.appendChild(s); });
-    var vt = document.createElement('span'); vt.className = 'is-tempo'; vt.textContent = x.tempo; vm.appendChild(vt);
+    var vt = document.createElement('span'); vt.className = 'is-tempo'; vt.textContent = x.tempo; if (String(x.tempo || '').trim()) vm.appendChild(vt);
     MB.$('.cue', body).textContent = x.cues; MB.$('.safe', body).textContent = x.safety;
     if (x.exrx) MB.$('a', body).href = x.exrx; else MB.$('a', body).remove();
     (function () {
@@ -6068,7 +6099,7 @@ MB.viewer = {
       draw();
     })();
     MB.ui.modal({ title: title || x.name, body: body, wide: true, className: 'modal-viewer', onOpen: function (d) {
-      ctl = MB3D.viewer(MB.$('canvas', d), type);
+      ctl = MB3D.viewer(MB.$('canvas', d), type, { zoom: window.innerWidth <= 640 ? 0.92 : 1 });
       MB.$$('[data-v]', d).forEach(function (b) { b.addEventListener('click', function () { ctl.view(b.dataset.v); }); });
       MB.$('[data-spin]', d).addEventListener('click', function () { ctl.toggleSpin(); });
       (function () {
@@ -6462,6 +6493,15 @@ MB.pwa = {
   }
 };
 MB.pwa.init();
+/* Page client en ligne : mémorisée pour s'ouvrir sans réseau (page, polices et moteur 3D) */
+MB.horsLigne = function () {
+  if (!('serviceWorker' in navigator) || !document.body.classList.contains('page-program') || !/\/clients\//.test(location.pathname)) return;
+  navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }).then(function (r) {
+    var l = [location.href.split(/[?#]/)[0]]; performance.getEntriesByType('resource').forEach(function (e) { if (/^https:\/\/(cdnjs\.cloudflare\.com|fonts\.(googleapis|gstatic)\.com)\//.test(e.name)) l.push(e.name); });
+    if (r.active) r.active.postMessage({ garder: l });
+  }).catch(function () {});
+};
+if (document.readyState === 'complete') MB.horsLigne(); else window.addEventListener('load', function () { setTimeout(MB.horsLigne, 1500); });
 MB.THREE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.158.0/three.min.js';
 MB.FONTS_URL = 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Figtree:wght@400;500;600;700&display=swap';
 MB.buildProgramPage = function (data, mode) {
@@ -9365,7 +9405,7 @@ var MBClient = (function () {
     $('p', hero).textContent = (nxS && !fin ? String(nxS.centerBanner || '') + ' · ' : '') + done + ' / ' + total + ' séances faites';
     if (nxS && !fin) {
       var go = MB.h('<button type="button" class="btn btn-primary nf-play">' + icon('play') + '<span>Commencer la séance</span></button>');
-      go.addEventListener('click', function () { idx = nx; renderDay(); show('jour'); });
+      go.addEventListener('click', function () { idx = nx; renderDay(); show('jour'); versExercices('.board-warmup'); veille.on(true); });
       $('.nf-hero-act', hero).appendChild(go);
     }
     var nq = st.cycles && st.cycles.queue && st.cycles.queue[0];
@@ -9374,7 +9414,7 @@ var MBClient = (function () {
     var rows = [];
     ses.forEach(function (s, i) {
       var dn = st.completed.indexOf(s.id) !== -1;
-      rows.push(nfTile({ t: 'Séance ' + s.id, d: (dn ? '✓ Faite · ' : '') + String(s.leftHeader || '').slice(0, 40), c: (s.week || 1) - 1, done: dn, cur: i === nx && !fin, icon: icon(dn ? 'check' : 'dumbbell'), go: function () { idx = i; renderDay(); show('jour'); } }));
+      rows.push(nfTile({ t: 'Séance ' + s.id, d: (dn ? '✓ Faite · ' : '') + String(s.leftHeader || '').slice(0, 40), c: (s.week || 1) - 1, done: dn, cur: i === nx && !fin, icon: icon(dn ? 'check' : 'dumbbell'), go: function () { idx = i; renderDay(); show('jour'); versExercices('.board'); } }));
     });
     nfRow(host, 'Mes séances', rows);
     var L = (prog.freeSessions || []), cats = [];
@@ -9472,6 +9512,28 @@ var MBClient = (function () {
     try { var h = history.state; if (h && h.mbv === v) return; history[h && h.mbv ? 'pushState' : 'replaceState']({ mbv: v }, ''); } catch (e) {}
   }
   window.addEventListener('popstate', function (e) { if (!e.state || !e.state.mbv || !st.program) return; enRetour = true; try { show(e.state.mbv); } finally { enRetour = false; } });
+  function versExercices(quoi) {
+    var el = $('#board-host ' + quoi) || $('#board-host .board'); if (!el) return;
+    var haut = $('.prog-top'), h = haut && /sticky|fixed/.test(getComputedStyle(haut).position) ? haut.getBoundingClientRect().height : 0;
+    window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - h - 10));
+  }
+  /* 2. L'écran reste allumé pendant une séance ; il se rendort après 40 min sans toucher l'appareil */
+  var veille = (function () {
+    var lock = null, voulu = false, attente = false, t = null, dit = false, dire = false;
+    function demander() {
+      if (!voulu || lock || attente || isCoachFile || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+      attente = true;
+      navigator.wakeLock.request('screen').then(function (l) {
+        attente = false; if (!voulu) { l.release(); return; }
+        lock = l; l.addEventListener('release', function () { if (lock === l) lock = null; });
+        if (dire && !dit) { dit = true; MB.ui.toast('L’écran reste allumé pendant la séance.', 'info'); }
+      }, function () { attente = false; });
+    }
+    function relancer() { clearTimeout(t); t = setTimeout(function () { if (lock) lock.release(); }, 40 * 60000); }
+    document.addEventListener('visibilitychange', function () { demander(); });
+    document.addEventListener('pointerdown', function () { if (voulu) { relancer(); demander(); } }, { passive: true });
+    return { on: function (annoncer) { voulu = true; if (annoncer) dire = true; relancer(); demander(); }, off: function () { voulu = false; clearTimeout(t); if (lock) lock.release(); lock = null; } };
+  })();
   function show(v) {
     view = v; memoVue(v);
     $$('.prog-view').forEach(function (s) { s.hidden = s.id !== 'vue-' + v; });
@@ -9483,6 +9545,7 @@ var MBClient = (function () {
     if (v === 'libres') renderFree();
     document.body.classList.toggle('on-accueil', v === 'accueil');
     document.body.setAttribute('data-view', v);
+    if (v === 'jour' || v === 'libres') veille.on(); else veille.off();
     if (v === 'accueil') renderHome();
     if (v === 'jour' && st.program.sessions[idx]) MB.timerSetSession(st.program.sessions[idx]);
     window.scrollTo(0, 0);
