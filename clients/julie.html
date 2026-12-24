@@ -8434,12 +8434,14 @@ MB.LIVE_GS = window.MB_LIVE_GS || '';
 
   /* ===================== Côté client ===================== */
   var st0 = null, timer = null, nutri = null;
-  L.cfgOf = function (prog) { return prog && prog.live && prog.live.url && prog.live.token ? prog.live : null; };
+  L.cfgOf = function (prog) { var v = L.fileLive || (prog && prog.live); return v && v.url && v.token ? v : null; };
   function snap() {
     var p = st0.program, titles = {}, fb = {};
     (p.sessions || []).forEach(function (s) { if (s.centerBanner) titles[s.id] = String(s.centerBanner).slice(0, 40); });
     Object.keys(st0.feedback || {}).forEach(function (k) { var f = st0.feedback[k] || {}; fb[k] = { level: f.level || 0, notes: String(f.notes || '').slice(0, 600), at: f.at || 0 }; });
-    return { completed: (st0.completed || []).slice(), feedback: fb, total: (p.sessions || []).length, titles: titles, nutri: nutri, opened: L.opened || 0, cycle: p.cycleId || '', cycleTitle: p.programName || '' };
+    var noms = {}; (p.freeSessions || []).forEach(function (s) { noms[s.id] = String(s.centerBanner || '') + (s.duration ? ' · ' + s.duration + ' min' : ''); });
+    var free = (st0.freeDone || []).map(function (id) { return { id: id, t: String(noms[id] || '').slice(0, 60), at: (st0.freeAt || {})[id] || 0 }; });
+    return { completed: (st0.completed || []).slice(), free: free, feedback: fb, total: (p.sessions || []).length, titles: titles, nutri: nutri, opened: L.opened || 0, cycle: p.cycleId || '', cycleTitle: p.programName || '' };
   }
   function send() {
     var cfg = st0 && L.cfgOf(st0.program); if (!cfg) return;
@@ -9542,7 +9544,7 @@ var MBClient = (function () {
     document.addEventListener('click', function (e) {
       var nv = e.target.closest('.prog-nav [data-view]'); if (nv) { show(nv.dataset.view); return; }
       var md = e.target.closest('[data-mode]'); if (md) { setMode(md.dataset.mode === 'coach'); return; }
-      var ld = e.target.closest('#libres-done'); if (ld) { var fs = freeList()[freeIdx]; if (fs) { st.freeDone = st.freeDone || []; var fk = st.freeDone.indexOf(fs.id); if (fk === -1) { st.freeDone.push(fs.id); MB.ui.toast('Bravo, séance terminée !'); } else st.freeDone.splice(fk, 1); changed(); renderFree(); } return; }
+      var ld = e.target.closest('#libres-done'); if (ld) { var fs = freeList()[freeIdx]; if (fs) { st.freeDone = st.freeDone || []; st.freeAt = st.freeAt || {}; var fk = st.freeDone.indexOf(fs.id); if (fk === -1) { st.freeDone.push(fs.id); st.freeAt[fs.id] = Date.now(); MB.ui.toast('Bravo, séance terminée !'); } else { st.freeDone.splice(fk, 1); delete st.freeAt[fs.id]; } changed(); renderFree(); } return; }
       var a = e.target.closest('[data-act]'); if (!a) return;
       var n = st.program.sessions.length;
       switch (a.dataset.act) {
@@ -9782,6 +9784,8 @@ var MBClient = (function () {
     } catch (e) {}
     try { if (!isCoachFile && loc && loc.doneAt && !st.doneAt) st.doneAt = Object.assign({}, loc.doneAt); if (!isCoachFile && loc && loc.cycleStart) st.cycleStart = loc.cycleStart; } catch (e) {}
     try { if (!isCoachFile && MB.cycles) MB.cycles.resolve(st, D, loc, !!(loc && loc.fileStamp && loc.fileStamp === D.savedAt)); } catch (e) { if (window.console) console.warn('cycles', e); }
+    /* Séances libres faites : relues à chaque ouverture (avant, les coches disparaissaient au rechargement) */
+    try { if (!isCoachFile && loc) { st.freeDone = (loc.freeDone || []).slice(); st.freeAt = Object.assign({}, loc.freeAt || {}); } } catch (e) {}
     st.fileStamp = D.savedAt || 0;
     st.doneAt = st.doneAt || {};
     idx = MB.nextSessionIndex(st.program, st.completed);
@@ -9791,7 +9795,7 @@ var MBClient = (function () {
     $('#prog-foot').textContent = MB.BRAND.name + ' · ' + MB.BRAND.tagline + ' · Programme préparé par ' + ((D.coach && D.coach.name) || 'votre coach');
     if (!isCoachFile && D.coach && MB.phoneIntl(D.coach.phone)) { var wl = MB.h('<p style="margin-top:8px"><a target="_blank" rel="noopener noreferrer"></a></p>'); var wa = $('a', wl); wa.href = MB.waLink(D.coach.phone); wa.textContent = 'Une question ? Écrire à ' + (D.coach.name || 'votre coach') + ' sur WhatsApp'; $('#prog-foot').appendChild(wl); }
     bind();
-    try { if (!isCoachFile && MB.live && MB.live.start) MB.live.start(st); } catch (e) {}
+    try { if (!isCoachFile && MB.live && MB.live.start) { MB.live.fileLive = D.program.live || null; MB.live.start(st); } } catch (e) {}
     MB.timerButton($('#timer-host'));
     if (isCoachFile) MB.chat({ getProgram: function () { return st.program; }, setProgram: function (p) { st.program = MB.normalizeProgram(p); }, onApplied: function () { changed(); renderAll(); } });
     setMode(isCoachFile);
