@@ -6,8 +6,9 @@
 <title>Multi Boost</title>
 <meta name="apple-mobile-web-app-title" content="Multi Boost">
 <meta name="theme-color" content="#6e4c1e">
-<link rel="apple-touch-icon" href="icone-multiboost.png">
-<link rel="icon" type="image/png" href="icone-multiboost.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
 <style>
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #edf0f5; color: #141b2e; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center; }
   main { display: grid; gap: 16px; justify-items: center; padding: 24px; }
@@ -23,7 +24,7 @@
 </main>
 <script>
   /* ⬇️ COLLEZ ICI L'URL DE VOTRE APPLICATION (celle qui se termine par /exec) ⬇️ */
-  var URL_APP = 'https://script.google.com/macros/s/AKfycbywpt_6vpo8QPYh39kyLKEv80PoQGokQmvvircp2yx2lxUwP8kSjOFVyjwfUYlo0pudYQ/exec';
+  var URL_APP = 'https://script.google.com/macros/s/AKfycbydWt6Y8000FRuZfkjSvjPSCkU5_3R0HV0hcHQGHEjK0isU_DBFC5SrPVhFODEhoqBvNQ/exec';
 
   var ok = /^https:\/\/script\.google\.com\/.+\/exec/.test(URL_APP);
   var installer = /[?&]installer/.test(location.search);
@@ -35,7 +36,7 @@
     /* Mode installation : pas de redirection. On retire « ?installer » de l'adresse pour que le raccourci
        enregistré sur l'écran d'accueil ouvre ensuite l'application directement. */
     try { history.replaceState(null, '', location.pathname); } catch (e) {}
-    msg.textContent = 'Appuyez sur Partager, puis « Sur l’écran d’accueil ».';
+    msg.textContent = 'iPhone : Partager, puis « Sur l’écran d’accueil ». Android : menu ⋮, puis « Ajouter à l’écran d’accueil ».';
   } else {
     location.replace(URL_APP);
   }
