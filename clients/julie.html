@@ -10101,4 +10101,68 @@ var MBClient = (function () {
 })();
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', MBClient.boot); else MBClient.boot();
 
-</script></body></html>
+</script><style id="mb-deco-css">
+#moi-host{display:flex;flex-direction:column;gap:18px}
+.mbd-ban{position:relative;height:88px;margin:-16px -16px 14px;border-radius:14px 14px 0 0;overflow:hidden}
+.mbd-ban svg{position:absolute;inset:0;width:100%;height:100%}
+#moi-host .moi-card{overflow:hidden;box-shadow:0 8px 24px rgba(30,20,10,.08)}
+.nf-tile{position:relative;overflow:hidden;min-height:132px}
+.nf-tile>.mbd-art{position:absolute;right:-14px;top:-6px;width:104px;height:104px;opacity:.22;pointer-events:none;color:#fff}
+
+.mbd-top{position:relative;height:56px;margin:0 0 -8px;border-radius:16px;overflow:hidden;flex:none;grid-column:1/-1}
+.mbd-top svg{position:absolute;inset:0;width:100%;height:100%}
+.panel.mbd-wm,.guide-card.mbd-wm,.moi-card.mbd-wm{background-repeat:no-repeat;background-position:right -12px top -10px;background-size:96px 96px}
+@media print{.mbd-top,.mbd-ban,.mbd-art{display:none!important}.mbd-wm{background-image:none!important}}
+</style>
+<script id="mb-deco-js">
+(function(){
+ var S='fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"';
+ var ART={
+  sport:'<circle cx="52" cy="18" r="9" fill="#fff"/><g '+S+' stroke-width="9"><path d="M50 34 44 58"/><path d="M48 38 68 48 82 36"/><path d="M48 38 28 42 20 58"/><path d="M44 58 62 68 58 90"/><path d="M44 58 32 76 12 80"/></g>',
+  food:'<g '+S+' stroke-width="7"><path d="M14 52h72c0 22-16 34-36 34S14 74 14 52Z"/><path d="M36 40c-6-10 4-14 0-24"/><path d="M56 40c-6-10 4-14 0-24"/><path d="M76 40c-6-10 4-14 0-24"/></g>',
+  me:'<circle cx="50" cy="32" r="18" fill="#fff"/><path d="M16 90c0-22 15-34 34-34s34 12 34 34" fill="#fff"/>',
+  book:'<g '+S+' stroke-width="7"><path d="M50 26C38 16 22 16 12 20v60c10-4 26-4 38 6 12-10 28-10 38-6V20c-10-4-26-4-38 6Zv60"/></g>',
+  cube:'<g '+S+' stroke-width="7"><path d="M50 10 86 30v40L50 90 14 70V30Z"/><path d="M14 30 50 50l36-20M50 50v40"/></g>',
+  eye:'<g '+S+' stroke-width="7"><path d="M8 50s16-28 42-28 42 28 42 28-16 28-42 28S8 50 8 50Z"/><circle cx="50" cy="50" r="12"/></g>',
+  people:'<circle cx="36" cy="32" r="14" fill="#fff"/><path d="M10 82c0-18 12-28 26-28s26 10 26 28" fill="#fff"/><circle cx="70" cy="38" r="11" fill="#fff"/><path d="M66 58c14 0 26 8 26 24H68" fill="#fff"/>',
+  bar:'<g '+S+' stroke-width="9"><path d="M16 50h68M24 30v40M76 30v40M12 40v20M88 40v20"/></g>'
+ };
+ function kind(t){t=t.toLowerCase();if(/nutrition|repas|recette/.test(t))return'food';if(/profil/.test(t))return'me';if(/protocole|étude|guide/.test(t))return'book';if(/3d|exercice/.test(t))return'cube';if(/suivi/.test(t))return'eye';if(/client|dossier/.test(t))return'people';if(/sport|séance|corps|jambes|cardio/.test(t))return'sport';return'bar';}
+ var COL={sport:['#1f2d5c','#c0262d'],food:['#0f6b55','#8bbf3f'],me:['#6e4b1c','#e08a1e'],book:['#3b2a6b','#7a4fd0'],bar:['#1f4a6e','#2f7fb8']};
+ var n=0;
+ function svg(k,cls,vb){return '<svg'+(cls?' class="'+cls+'"':'')+' viewBox="'+(vb||'0 0 100 100')+'" aria-hidden="true">'+ART[k]+'</svg>';}
+ function paint(){
+  document.querySelectorAll('#moi-host .moi-card').forEach(function(c){
+   if(c.querySelector('.mbd-ban'))return;
+   var h=c.querySelector('h2,h3')||c,k=kind(h.textContent),col=COL[k]||COL.bar,id='mbdg'+(n++);
+   var b=document.createElement('div');b.className='mbd-ban';
+   b.innerHTML='<svg viewBox="0 0 360 112" preserveAspectRatio="xMaxYMid meet" aria-hidden="true"><defs><linearGradient id="'+id+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+col[0]+'"/><stop offset="1" stop-color="'+col[1]+'"/></linearGradient></defs><circle cx="300" cy="20" r="80" fill="#fff" opacity=".10"/><circle cx="60" cy="130" r="70" fill="#fff" opacity=".08"/><g transform="translate(238 10) scale(.94)">'+ART[k]+'</g></svg>';
+   b.style.background='linear-gradient(135deg,'+col[0]+','+col[1]+')';c.insertBefore(b,c.firstChild);
+   var cs=getComputedStyle(c);b.style.margin='-'+cs.paddingTop+' -'+cs.paddingRight+' 14px -'+cs.paddingLeft;
+  });
+  document.querySelectorAll('.nf-tile').forEach(function(t){
+   if(t.querySelector('.mbd-art'))return;
+   t.insertAdjacentHTML('beforeend',svg(kind(t.textContent),'mbd-art'));
+  });
+ }
+ var VIEW={'vue-accueil':'sport','vue-jour':'sport','vue-guide':'book','vue-mois':'book','vue-semaine':'book','vue-nutrition':'food','vue-materiel':'cube','vue-securite':'me','vue-libres':'sport','vue-exercices':'cube','view-moi-prog':'book','view-moi-sport':'sport','view-moi-nutri':'food','view-moi-profil':'me','view-moi-seance':'sport','view-clients':'people','view-dossier':'people','view-reminders':'me','view-sales':'bar','view-settings':'me','view-free':'sport','view-seances':'sport','view-library':'book','view-exercises':'cube','view-agents':'me','view-live':'eye','view-nutrition':'food','view-research':'book','view-form':'me'};
+ function banner(col,k){var id='mbdg'+(n++);return '<svg viewBox="0 0 360 64" preserveAspectRatio="xMaxYMid meet" aria-hidden="true"><defs><linearGradient id="'+id+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+col[0]+'"/><stop offset="1" stop-color="'+col[1]+'"/></linearGradient></defs><circle cx="310" cy="6" r="60" fill="#fff" opacity=".10"/><circle cx="40" cy="80" r="50" fill="#fff" opacity=".08"/><g transform="translate(290 6) scale(.52)">'+ART[k]+'</g></svg>';}
+ function wm(k){var s='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" opacity=".10">'+ART[k].replace(/#fff/g,'#9a6a2a')+'</svg>';return 'url("data:image/svg+xml,'+encodeURIComponent(s)+'")';}
+ function extra(){
+  document.querySelectorAll('section.view,section.prog-view').forEach(function(v){
+   if(v.id==='vue-accueil'||v.id==='view-home'||v.id==='view-moi'||v.querySelector(':scope>.mbd-top'))return;
+   var k=VIEW[v.id]||(/nutri/.test(v.id)?'food':/secur|guide|mois|semaine/.test(v.id)?'book':/exerc/.test(v.id)?'cube':'sport');
+   var d=document.createElement('div');d.className='mbd-top';var cl=COL[k]||COL.bar;d.style.background='linear-gradient(135deg,'+cl[0]+','+cl[1]+')';d.innerHTML=banner(cl,k);v.insertBefore(d,v.firstChild);
+  });
+  document.querySelectorAll('.panel,.guide-card').forEach(function(p){
+   if(p.classList.contains('mbd-wm')||p.querySelector(':scope>.mbd-ban'))return;
+   var h=p.querySelector('h2,h3');if(!h)return;
+   var wk=kind(h.textContent);if(wk==='bar')return;p.classList.add('mbd-wm');p.style.backgroundImage=wm(wk);
+  });
+ }
+ var P=paint;paint=function(){P();extra();};
+ new MutationObserver(paint).observe(document.documentElement,{childList:true,subtree:true});
+ document.addEventListener('DOMContentLoaded',paint);
+})();
+</script>
+</body></html>
