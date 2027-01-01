@@ -2010,6 +2010,7 @@ for (var k in props) { scene.add(props[k]); }
       ctx.rig.outer.updateMatrixWorld(true);
       tmp.setFromObject(ctx.rig.outer); box.union(tmp);
     }
+    (getMove(type).box || []).forEach(function (p) { box.expandByPoint(new T.Vector3(p[0], p[1], p[2])); });
     var c = new T.Vector3(), s = new T.Vector3();
     box.getCenter(c); box.getSize(s);
     var f = { cx: c.x, cy: c.y, cz: c.z, r: Math.max(0.55, 0.5 * Math.hypot(s.x, s.y, s.z)) };
@@ -2029,6 +2030,71 @@ for (var k in props) { scene.add(props[k]); }
     cam.lookAt(f.cx, f.cy, f.cz);
   }
 
+
+  /* ===== Personnage Mixamo (essai) ===== */
+    var mbLoad = {};
+  function mbSexe() { if (window.MB_SEXE) return window.MB_SEXE; try { var v = localStorage.getItem('mb_sexe'); if (v === 'h' && !document.getElementById('mb-client-only')) return 'h'; } catch (e) {} return 'f'; }
+  /* Les personnages sont chargés à la demande ; en attendant (ou hors connexion au premier lancement), l'ancien mannequin reste affiché. */
+  function mbFetch(sex) {
+    if (mbLoad[sex]) return; mbLoad[sex] = 1;
+    var s = document.createElement('script'); s.src = (window.MB_PERSO_BASE || 'https://fougthom-oss.github.io/multiboost-coach/') + (sex === 'h' ? 'perso3d.js' : 'perso3d_f.js');
+    s.onload = function () { if (window.MB3D) MB3D.refreshColors(); };
+    s.onerror = function () { mbLoad[sex] = 0; s.remove(); };
+    document.head.appendChild(s);
+  }
+  function mbPerso(ctx, m) {
+    var sex = mbSexe(), D = sex === 'h' ? window.MB_PERSO : window.MB_PERSO_F; if (!D) { mbFetch(sex); return; }
+    if (ctx.perso && ctx.perso.sex !== sex) { ctx.scene.remove(ctx.perso.mesh); ctx.perso.mesh.geometry.dispose(); ctx.perso = null; }
+    var T = ctx.T, rig = ctx.rig;
+    if (!ctx.perso) {
+      var bin = atob(D.data), u8 = new Uint8Array(bin.length), i; for (i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      var o = 0, take = function (n) { var a = u8.slice(o, o + n); o += n; return a; };
+      var pos = new Float32Array(take(D.n * 12).buffer), si = take(D.n * 4), sw = take(D.n * 4), zones = take(D.n * 8), base = take(D.n * 3), idx = new Uint16Array(take(D.f * 6).buffer);
+      var g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(pos, 3));
+      g.setAttribute('skinIndex', new T.Uint8BufferAttribute(si, 4));
+      g.setAttribute('skinWeight', new T.Uint8BufferAttribute(sw, 4, true));
+      g.setAttribute('color', new T.Float32BufferAttribute(new Float32Array(D.n * 3), 3));
+      g.setIndex(new T.BufferAttribute(idx, 1)); g.computeVertexNormals();
+      var node = function (d) {
+        var s = d.slice(-1), n = d.slice(0, -1);
+        if (d === 'pelvis') return rig.pitch; if (d === 'chest') return rig.chest; if (d === 'neck') return rig.neck;
+        return (n === 'hip2' || n === 'knee' || n === 'ankle') ? rig.legs[s][n] : rig.arms[s][n];
+      };
+      var nodes = D.drivers.map(node);
+      /* positions de repos du squelette de l'appli */
+      var rest = { pelvis: [0, .95, 0], chest: [0, 1.17, 0], neck: [0, 1.48, 0], hip2: [.095, .93, 0], knee: [.095, .49, 0], ankle: [.095, .06, 0], rot: [.19, 1.44, 0], elbow: [.19, 1.15, 0], wrist: [.19, .89, 0] };
+      var bones = [], inv = D.drivers.map(function (d) {
+        var lr = /[LR]$/.test(d), r = rest[lr ? d.slice(0, -1) : d], x = lr && d.slice(-1) === 'R' ? -r[0] : r[0];
+        var b = new T.Bone(); b.matrixAutoUpdate = false; bones.push(b);
+        return new T.Matrix4().makeTranslation(-x, -r[1], -r[2]);
+      });
+      var mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.08 });
+      var mesh = new T.SkinnedMesh(g, mat);
+      mesh.bind(new T.Skeleton(bones, inv), new T.Matrix4());
+      mesh.castShadow = true; mesh.frustumCulled = false;
+      ctx.scene.add(mesh);
+      ctx.perso = { sex: sex, base: base, mesh: mesh, bones: bones, nodes: nodes, zones: zones, key: '' };
+      rig.outer.visible = false;
+    }
+    var P = ctx.perso, k;
+    for (k = 0; k < P.bones.length; k++) P.bones[k].matrixWorld.copy(P.nodes[k].matrixWorld);
+    var fc = ctx.mats.focus.color, key = m.focus.join() + fc.getHexString();
+    if (key !== P.key) {
+      P.key = key;
+      var NAMES = ['glute', 'core', 'chest', 'thigh', 'shin', 'upper', 'fore'];
+      var on = NAMES.map(function (n) { return m.focus.indexOf(n) !== -1; });
+      var c = new T.Color(), col = P.mesh.geometry.attributes.color;
+      for (var v = 0; v < D.n; v++) {
+        var w = 0; for (k = 0; k < 7; k++) if (on[k]) w = Math.max(w, P.zones[v * 8 + k] / 255);
+        c.setRGB(P.base[v * 3] / 255, P.base[v * 3 + 1] / 255, P.base[v * 3 + 2] / 255, T.SRGBColorSpace);
+        if (sex === 'h') c.lerp(new T.Color(0x1b1e27), P.zones[v * 8 + 7] / 255); c.lerp(fc, w * 0.95);
+        col.setXYZ(v, c.r, c.g, c.b);
+      }
+      col.needsUpdate = true;
+    }
+  }
+
 function drawScene(ctx, type, phase, az, el, zoom) {
     var m = getMove(type);
     var sp = m.pose(((phase % 1) + 1) % 1);
@@ -2038,6 +2104,7 @@ function drawScene(ctx, type, phase, az, el, zoom) {
     
     // Forcer le calcul des coordonnées spatiales mondiales 3D du corps
     ctx.rig.outer.updateMatrixWorld(true);
+    mbPerso(ctx, m);
 
     ctx.props.mat.visible = !!m.mat;
     ctx.props.mat.rotation.y = m.matAxis === 'x' ? Math.PI / 2 : 0;
@@ -2181,6 +2248,7 @@ function drawScene(ctx, type, phase, az, el, zoom) {
     }
 
     placeCamera(ctx, type, az, el, zoom);
+    mbGear(ctx, m, phase);
     ctx.renderer.render(ctx.scene, ctx.camera);
   }
 
@@ -6189,6 +6257,132 @@ MB.printChoice = function (prog, idx) {
     .then(function (v) { if (v && v !== 'cancel') MB.printProgram(prog, { scope: v, idx: idx }); });
 };
 
+
+/* ===================== Barre, poulie, CrossFit ===================== */
+(function () {
+  'use strict';
+  if (!window.MB3D || !MB3D.define || !MB3D.K || !window.MB || !MB.EXERCISES) return;
+  var H = MB3D.K, L = H.lerp, C = H.cyc, sym = H.sym, A = 0.07, ST = 0.94;
+  function P(o) { var b = { z: 0, y: ST, lean: 0, legs: sym({ ik: [0.03, A], f: 0 }), arms: sym({ ua: 0, fa: 0, abd: 6 }) }; for (var k in o) b[k] = o[k]; return b; }
+  function sh(sp) { return H.shoulderPos(sp); }
+  function hands(sp, dz, dy, abd, bend) { var s = sh(sp); sp.arms = sym({ ik: [s[0] + dz, s[1] + dy], abd: abd || 0, bend: bend || -1 }); return sp; }
+  function at(sp, z, y, abd, bend) { sp.arms = sym({ ik: [z, y], abd: abd || 0, bend: bend || -1 }); return sp; }
+  function sq(d, lean) { return P({ z: -0.14 * d, y: ST - 0.42 * d, lean: lean * d, head: lean * d * 0.4 }); }
+  function hinge(d, lean, drop) { return P({ z: -0.17 * d, y: ST - drop * d, lean: lean * d, head: (lean - 12) * d }); }
+  function seated(o) { var b = P({ y: 0.55, legs: sym({ ik: [0.44, A], f: 0 }) }); for (var k in o) b[k] = o[k]; return b; }
+  function hang(y, o) { var b = P({ y: y, legs: sym({ th: 4, sh: -12, f: 20 }) }); for (var k in o) b[k] = o[k]; return b; }
+  var BAR = 'Barre', CAB = 'Poulie', CF = 'CrossFit';
+  function add(id, name, cat, muscles, cues, def) {
+    def.snap = def.snap === undefined ? 0.5 : def.snap;
+    MB3D.define(id, def);
+    MB.EXERCISES[id] = { name: name, cat: cat, muscles: muscles, tempo: 'Tempo contrôlé', cues: cues, safety: 'Charge adaptée, dos neutre, mouvement maîtrisé.', exrx: 'https://exrx.net/Lists/SearchSite#gsc.tab=0&gsc.q=' + encodeURIComponent(name), kw: [name.toLowerCase()] };
+    if (MB.EXERCISE_TYPES.indexOf(id) === -1) MB.EXERCISE_TYPES.push(id);
+  }
+  [BAR, CAB, CF].forEach(function (c) { if (MB.EXERCISE_CATS.indexOf(c) === -1) MB.EXERCISE_CATS.push(c); });
+  var TALL = [[0, 2.3, 0]];
+
+  /* ---------- Barre ---------- */
+  add('back_squat', 'Back squat (barre)', BAR, 'Quadriceps, fessiers, gainage', 'Barre sur le haut du dos, genoux dans l’axe des pieds.', { dur: 3.4, az: 62, equip: 'barbell', focus: ['thigh', 'glute', 'core'], pose: function (p) { var d = C(p); return hands(sq(d, 38), -0.07, 0.03, 38); } });
+  add('front_squat', 'Front squat (barre)', BAR, 'Quadriceps, fessiers, abdos', 'Coudes hauts, buste droit, barre posée sur les épaules.', { dur: 3.4, az: 62, equip: 'barbell', focus: ['thigh', 'glute', 'core'], pose: function (p) { var d = C(p); return hands(sq(d, 18), 0.15, 0.0, 10); } });
+  add('overhead_squat', 'Overhead squat', CF, 'Cuisses, épaules, gainage', 'Bras tendus, barre au-dessus de la tête, prise large.', { dur: 3.6, az: 55, equip: 'barbell', box: TALL, focus: ['thigh', 'glute', 'upper', 'core'], pose: function (p) { var d = C(p), s = sq(d, 22); s.arms = sym({ ua: 180 - 4 * d, fa: 180 - 4 * d, abd: -14 }); return s; } });
+  add('sumo_deadlift', 'Soulevé de terre sumo', BAR, 'Fessiers, adducteurs, dos', 'Pieds très larges, pointes ouvertes, bras entre les jambes.', { dur: 3.6, az: 30, equip: 'barbell', focus: ['glute', 'thigh', 'core'], pose: function (p) { var d = C(p), s = hinge(d, 48, 0.3); s.legs = { L: { ik: [0.03, A, 0.36], f: 0, rot: 28 }, R: { ik: [0.03, A, -0.36], f: 0, rot: 28 } }; s.arms = sym({ ua: 2, fa: 2, abd: -6 }); return s; } });
+  add('romanian_deadlift', 'Soulevé de terre roumain', BAR, 'Ischio-jambiers, fessiers', 'Genoux à peine fléchis, bassin vers l’arrière, barre le long des cuisses.', { dur: 3.6, az: 75, equip: 'barbell', focus: ['glute', 'thigh'], pose: function (p) { var d = C(p), s = hinge(d, 75, 0.04); s.arms = sym({ ua: 3, fa: 3, abd: 2 }); return s; } });
+  add('barbell_curl', 'Curl biceps à la barre', BAR, 'Biceps, avant-bras', 'Coudes collés au corps, sans balancer le buste.', { dur: 2.8, az: 60, equip: 'barbell', focus: ['upper', 'fore'], pose: function (p) { var d = C(p); return P({ arms: sym({ ua: 4 + 8 * d, fa: L(12, 142, d), abd: 4 }) }); } });
+  add('upright_row', 'Tirage menton', BAR, 'Épaules, trapèzes', 'Coudes plus hauts que les poignets, barre près du corps.', { dur: 2.8, az: 25, equip: 'barbell', focus: ['upper'], pose: function (p) { var d = C(p), s = P({}); return at(s, 0.16, L(0.86, 1.34, d), 55 * d); } });
+  add('barbell_lunge', 'Fente à la barre', BAR, 'Quadriceps, fessiers', 'Buste droit, genou arrière vers le sol.', { dur: 3.4, az: 78, equip: 'barbell', focus: ['thigh', 'glute'], pose: function (p) { var d = C(p), s = P({ y: ST - 0.04 - 0.38 * d, legs: { L: { ik: [0.34, A], f: 0 }, R: { ik: [-0.4, A + 0.08], f: 45 } } }); return hands(s, -0.07, 0.03, 38); } });
+  add('barbell_hip_thrust', 'Hip thrust à la barre', BAR, 'Fessiers, ischios', 'Haut du dos sur le banc, barre sur le bassin, serrez en haut.', { dur: 3, az: 78, equip: 'barbell', barAt: 'hips', gear: { bench: { z: -0.6, h: 0.42, w: 0.9 } }, focus: ['glute', 'thigh'], pose: function (p) { var d = C(p), y = L(0.2, 0.46, d); var s = P({ z: 0, y: y, lean: L(-52, -88, d), head: -40, legs: sym({ ik: [0.48, A], f: 0 }) }); s.arms = sym({ ua: 30, fa: 40, abd: 20 }); return s; } });
+  add('bench_press_bench', 'Développé couché sur banc', BAR, 'Pectoraux, triceps, épaules', 'Omoplates serrées, barre au milieu de la poitrine.', { dur: 3, az: 65, equip: 'barbell', gear: { bench: { z: -0.28, h: 0.42, w: 1.15 } }, focus: ['chest', 'upper'], pose: function (p) { var d = C(p); var s = P({ y: 0.55, lean: -90, head: -90, legs: sym({ ik: [0.46, A], f: 0 }) }); s.arms = sym({ ua: L(52, 90, d), fa: 180, abd: L(45, 12, d) }); return s; } });
+  add('incline_press', 'Développé incliné', BAR, 'Haut des pectoraux, épaules', 'Banc incliné, barre vers le haut de la poitrine.', { dur: 3, az: 68, equip: 'barbell', gear: { incline: { a: 40 } }, focus: ['chest', 'upper'], pose: function (p) { var d = C(p); var s = seated({ lean: -50, head: -38 }); return hands(s, L(0.12, 0.02, d), L(0.08, 0.52, d), 30); } });
+  add('skull_crusher', 'Barre au front', BAR, 'Triceps', 'Coudes fixes vers le plafond, descente vers le front.', { dur: 2.8, az: 68, equip: 'barbell', gear: { bench: { z: -0.28, h: 0.42, w: 1.15 } }, focus: ['upper', 'fore'], pose: function (p) { var d = C(p); var s = P({ y: 0.55, lean: -90, head: -90, legs: sym({ ik: [0.46, A], f: 0 }) }); s.arms = sym({ ua: 100, fa: L(100, -10, d) + 180 * 0, abd: 0 }); s.arms = sym({ ua: 100, fa: L(180, 270, d), abd: 0 }); return s; } });
+  add('barbell_shrug', 'Shrugs à la barre', BAR, 'Trapèzes', 'Montez les épaules vers les oreilles, bras tendus.', { dur: 2.2, az: 30, equip: 'barbell', focus: ['upper', 'chest'], pose: function (p) { var d = C(p); return P({ y: ST + 0.015 * d, arms: sym({ ua: 6, fa: 6, abd: 6 + 5 * d }) }); } });
+
+  /* ---------- Poulie ---------- */
+  function cab(o) { o.box = [[0, 2.15, 0], [0, 0, o.gear.cable.z]]; return o; }
+  add('triceps_pushdown', 'Extension triceps à la poulie', CAB, 'Triceps', 'Coudes collés, tendez vers le bas.', cab({ dur: 2.6, az: 80, gear: { cable: { z: 0.62, y: 2.05, grip: 'bar' } }, focus: ['upper', 'fore'], pose: function (p) { var d = C(p); return P({ lean: 8, arms: sym({ ua: 4, fa: L(115, 8, d), abd: 4 }) }); } }));
+  add('cable_curl', 'Curl biceps à la poulie basse', CAB, 'Biceps', 'Coudes fixes, montée complète.', cab({ dur: 2.8, az: 80, gear: { cable: { z: 0.75, y: 0.15, grip: 'bar' } }, focus: ['upper', 'fore'], pose: function (p) { var d = C(p); return P({ arms: sym({ ua: 8, fa: L(20, 140, d), abd: 4 }) }); } }));
+  add('lat_pulldown', 'Tirage vertical', CAB, 'Grand dorsal, biceps', 'Tirez la barre vers le haut de la poitrine, coudes vers les hanches.', cab({ dur: 3, az: 145, gear: { seat: { z: 0 }, cable: { z: 0.28, y: 2.2, grip: 'wide' } }, focus: ['upper', 'chest', 'core'], pose: function (p) { var d = C(p); var s = seated({ lean: -8, head: -6 }); return at(s, L(0.06, 0.13, d), L(1.58, 1.08, d), L(-16, 50, d)); } }));
+  add('seated_row', 'Tirage horizontal assis', CAB, 'Dos, biceps', 'Buste fixe, ramenez la poignée au nombril.', cab({ dur: 3, az: 82, gear: { seat: { z: 0 }, cable: { z: 1.25, y: 0.75, grip: 'bar' } }, focus: ['upper', 'core'], pose: function (p) { var d = C(p); var s = seated({ lean: L(12, -6, d), legs: sym({ ik: [0.74, 0.32], f: -25 }) }); return hands(s, L(0.5, 0.12, d), -0.28, 4); } }));
+  add('face_pull', 'Face pull', CAB, 'Arrière d’épaules, trapèzes', 'Tirez vers le visage, coudes hauts.', cab({ dur: 2.8, az: 55, gear: { cable: { z: 1.0, y: 1.6, grip: 'rope' } }, focus: ['upper'], pose: function (p) { var d = C(p); return P({ arms: sym({ ua: L(95, 88, d), fa: L(95, 175, d), abd: L(6, 70, d) }) }); } }));
+  add('cable_fly', 'Écarté à la poulie', CAB, 'Pectoraux', 'Bras presque tendus, rapprochez les mains devant vous.', cab({ dur: 3, az: 22, gear: { cable: { z: -0.35, y: 1.75, x: 1.0, grip: 'two' } }, focus: ['chest', 'upper'], pose: function (p) { var d = C(p); return P({ lean: 14, legs: { L: { ik: [0.22, A], f: 0 }, R: { ik: [-0.2, A], f: 0 } }, arms: sym({ ua: L(20, 60, d), fa: L(40, 75, d), abd: L(80, -8, d) }) }); } }));
+  add('woodchop', 'Bûcheron à la poulie', CAB, 'Obliques, gainage', 'Tirez en diagonale du haut vers la hanche opposée, pivotez le buste.', cab({ dur: 2.8, az: 20, gear: { cable: { z: 0.1, y: 2.0, x: 1.0, grip: 'one' } }, focus: ['core', 'upper'], pose: function (p) { var d = C(p); var s = sq(0.25 * d, 20); s.twist = L(35, -35, d); s.legs = sym({ ik: [0.03, A], f: 0 }); s.arms = sym({ ua: L(135, 30, d), fa: L(140, 35, d), abd: L(-30, -14, d) }); return s; } }));
+  add('cable_kickback', 'Kickback fessier à la poulie', CAB, 'Fessiers', 'Jambe tendue vers l’arrière, bassin stable.', cab({ dur: 2.6, az: 85, gear: { cable: { z: 0.7, y: 0.15, grip: 'ankle' } }, focus: ['glute', 'thigh'], pose: function (p) { var d = C(p); var s = P({ lean: 22, head: 14, legs: { L: { ik: [0.03, A], f: 0 }, R: { th: L(12, -38, d), sh: L(-6, -44, d), f: 0 } } }); return at(s, 0.68, 1.05, -4); } }));
+  add('cable_lateral', 'Élévation latérale à la poulie', CAB, 'Épaules', 'Montez jusqu’à l’horizontale, coude souple.', cab({ dur: 2.8, az: 12, gear: { cable: { z: 0.15, y: 0.15, x: -0.8, grip: 'one' } }, focus: ['upper'], pose: function (p) { var d = C(p); var s = P({}); s.arms = { L: { ua: 4, fa: 12, abd: L(2, 86, d) }, R: { ua: 0, fa: 0, abd: 12 } }; return s; } }));
+  add('cable_crunch', 'Crunch à la poulie haute', CAB, 'Abdominaux', 'À genoux, enroulez le buste, hanches fixes.', cab({ dur: 2.8, az: 80, gear: { cable: { z: 0.65, y: 2.05, grip: 'rope' } }, focus: ['core'], pose: function (p) { var d = C(p); var s = P({ y: 0.52, lean: L(8, 42, d), chest: 28 * d, head: L(12, 70, d), legs: sym({ th: 0, sh: -90, f: 70 }) }); return hands(s, 0.16, 0.08, 16); } }));
+  add('pull_through', 'Pull through', CAB, 'Fessiers, ischios', 'Charnière de hanche, poignée entre les jambes, serrez les fessiers.', cab({ dur: 3, az: 85, gear: { cable: { z: -0.85, y: 0.18, grip: 'rope' } }, focus: ['glute', 'thigh'], pose: function (p) { var d = C(p), s = hinge(1 - d, 65, 0.1); s.arms = sym({ ua: L(12, -28, 1 - d), fa: L(12, -28, 1 - d), abd: -6 }); return s; } }));
+
+  /* ---------- CrossFit ---------- */
+  var PB = { pullbar: { y: 2.25 } }, PBOX = [[0, 2.45, 0]];
+  add('pull_up', 'Traction (pull-up)', CF, 'Dos, biceps', 'Départ bras tendus, menton au-dessus de la barre.', { dur: 3, az: 145, gear: PB, box: PBOX, focus: ['upper', 'chest', 'fore', 'core'], pose: function (p) { var d = C(p); var s = hang(L(1.17, 1.6, d), { lean: -6 * d, z: -0.06 * d }); return at(s, 0.0, 2.22, L(-20, 36, d)); } });
+  add('chin_up', 'Traction supination', CF, 'Biceps, dos', 'Paumes vers vous, prise serrée.', { dur: 3, az: 65, gear: PB, box: PBOX, focus: ['upper', 'fore'], pose: function (p) { var d = C(p); var s = hang(L(1.17, 1.6, d), { lean: -6 * d, z: -0.08 * d }); return at(s, 0.02, 2.22, 4); } });
+  add('toes_to_bar', 'Toes to bar', CF, 'Abdominaux, fléchisseurs de hanche', 'Suspendu, amenez les pieds à la barre.', { dur: 2.6, az: 82, gear: PB, box: PBOX, focus: ['core', 'thigh', 'fore', 'upper'], pose: function (p) { var d = C(p); var s = hang(L(1.17, 1.33, d), { lean: -55 * d, z: -0.28 * d, head: -20 * d, legs: sym({ th: L(4, 150, d), sh: L(-6, 148, d), f: 20 }) }); return at(s, 0.0, 2.22, 14); } });
+  add('knees_to_elbows', 'Knees to elbows', CF, 'Abdominaux, avant-bras', 'Suspendu, montez les genoux vers les coudes.', { dur: 2.4, az: 82, gear: PB, box: PBOX, focus: ['core', 'fore', 'upper'], pose: function (p) { var d = C(p); var s = hang(L(1.17, 1.4, d), { lean: -35 * d, z: -0.16 * d, legs: sym({ th: L(4, 155, d), sh: L(-6, 40, d), f: 20 }) }); return at(s, 0.0, 2.22, 14); } });
+  add('box_jump', 'Box jump', CF, 'Cuisses, fessiers, mollets', 'Réception souple sur toute la surface du pied, redressez-vous en haut.', { dur: 2.8, az: 78, gear: { box: { z: 0.75, h: 0.5 } }, box: [[0, 2.1, 0], [0, 0, 1.1]], focus: ['thigh', 'glute', 'shin'], pose: (function () {
+    function k(z, y, lean, fz, fy, arm) { return P({ z: z, y: y, lean: lean, head: lean * 0.4, legs: sym({ ik: [fz, fy], f: 0 }), arms: sym({ ua: arm, fa: arm + 10, abd: 8 }) }); }
+    return H.keyframed([[k(0, ST, 0, 0.03, A, 0), 0.6], [k(-0.12, 0.62, 45, 0.03, A, -50), 0.45], [k(0.35, 1.38, 25, 0.5, 0.82, 100), 0.45], [k(0.68, 1.12, 38, 0.75, 0.57, 70), 0.4], [k(0.75, ST + 0.5, 0, 0.76, 0.57, 10), 0.8], [k(0.4, 1.3, 12, 0.35, 0.62, 20), 0.5]]);
+  })() });
+  add('hspu', 'Pompes en équilibre (HSPU)', CF, 'Épaules, triceps', 'En appui tête en bas contre un mur, descendez la tête entre les mains.', { dur: 3, az: 70, gear: { wallz: { z: -0.32 } }, box: [[0, 2.1, 0]], focus: ['upper', 'fore', 'core'], pose: function (p) { var d = C(p); var s = P({ y: L(1.08, 0.8, d), z: -0.08, roll: 0, lean: 180, head: 180, legs: sym({ th: 180, sh: 180, f: 30 }) }); return at(s, 0.05 + 0.04 * d, 0.06, 26, 1); } });
+  add('sdhp', 'Sumo deadlift high pull', CF, 'Fessiers, dos, épaules', 'Poussez les jambes puis tirez la barre au menton.', { dur: 2.6, az: 30, equip: 'barbell', focus: ['glute', 'thigh', 'upper', 'core'], pose: (function () {
+    function k(y, lean, hy, abd) { var s = P({ y: y, z: -0.12 * lean / 50, lean: lean, head: lean * 0.5, legs: { L: { ik: [0.03, A, 0.36], f: 0, rot: 28 }, R: { ik: [0.03, A, -0.36], f: 0, rot: 28 } } }); return at(s, 0.18, hy, abd); }
+    return H.keyframed([[k(0.62, 50, 0.32, -6), 0.8], [k(0.9, 5, 0.85, 0), 0.25], [k(0.92, 0, 1.34, 55), 0.6], [k(0.9, 5, 0.85, 0), 0.5]]);
+  })() });
+  add('db_snatch', 'Arraché haltère (un bras)', CF, 'Corps entier', 'Haltère du sol jusqu’au-dessus de la tête en un seul mouvement.', { dur: 2.8, az: 45, acc: ['dumbbell1'], box: TALL, focus: ['glute', 'thigh', 'upper', 'core'], pose: function (p) { var d = C(p), s = sq(1 - d, 50); s.legs = sym({ ik: [0.03, A], f: 0 }); s.arms = { L: { ua: 30, fa: 40, abd: 14 }, R: { ua: L(22, 178, d), fa: L(22, 178, d), abd: 0 } }; return s; } });
+  add('devil_press', 'Devil press', CF, 'Corps entier', 'Burpee sur les haltères puis arraché à deux bras.', { dur: 4.2, az: 78, acc: ['dumbbells'], box: [[0, 2.25, 0], [0, 0, -1]], focus: ['chest', 'thigh', 'glute', 'upper', 'core'], pose: (function () {
+    var plank = { z: -0.28, y: 0.42, lean: 72, head: 62, legs: sym({ ik: [-1.02, 0.14], f: 55 }), arms: sym({ ik: [0.34, 0.09], abd: 4 }) };
+    var low = { z: -0.25, y: 0.23, lean: 86, head: 66, legs: sym({ ik: [-1.04, 0.13], f: 55 }), arms: sym({ ik: [0.34, 0.09], abd: 30 }) };
+    var hg = at(P({ z: -0.18, y: 0.66, lean: 55, head: 30 }), 0.16, 0.24, 4);
+    var up = P({ arms: sym({ ua: 178, fa: 178, abd: 8 }) });
+    return H.keyframed([[hg, 0.5], [plank, 0.5], [low, 0.4], [plank, 0.6], [hg, 0.5], [up, 0.8]]);
+  })() });
+  add('farmer_carry', 'Marche du fermier', CF, 'Avant-bras, gainage, jambes', 'Buste droit, épaules basses, petits pas réguliers.', { dur: 1.4, az: 40, acc: ['dumbbells'], focus: ['fore', 'core', 'thigh'], pose: function (p) { var a = Math.sin(2 * Math.PI * p); var s = P({ y: 0.92 + 0.012 * Math.abs(a), legs: { L: { ik: [0.18 * a, A + Math.max(0, Math.cos(2 * Math.PI * p)) * 0.1], f: 0 }, R: { ik: [-0.18 * a, A + Math.max(0, -Math.cos(2 * Math.PI * p)) * 0.1], f: 0 } } }); s.arms = sym({ ua: 0, fa: 2, abd: 9 }); return s; } });
+  add('rower', 'Rameur', CF, 'Corps entier, cardio', 'Poussez avec les jambes, puis ouvrez le buste, puis tirez les bras.', { dur: 2.4, az: 88, gear: { rower: true }, box: [[0, 0, -0.9], [0, 1.4, 1.2]], focus: ['thigh', 'glute', 'upper', 'core'], pose: (function () {
+    function k(z, lean, hz, hy) { var s = P({ y: 0.42, z: z, lean: lean, head: lean * 0.5, legs: sym({ ik: [0.72, 0.28], f: -30 }) }); return at(s, hz, hy, 4); }
+    return H.keyframed([[k(0.25, 30, 0.82, 0.72), 0.5], [k(-0.08, 18, 0.5, 0.74), 0.3], [k(-0.16, -22, -0.06, 0.72), 0.4], [k(-0.08, 10, 0.42, 0.74), 0.5]]);
+  })() });
+  add('air_bike', 'Assault bike', CF, 'Cardio, jambes et bras', 'Pédalez en poussant et tirant les poignées en rythme.', { dur: 1.2, az: 85, gear: { bike: true }, box: [[0, 1.6, 0.9]], focus: ['thigh', 'glute', 'upper'], pose: function (p) { var a = 2 * Math.PI * p, cz = 0.22, cy = 0.36, r = 0.16; var s = P({ y: 0.84, z: -0.1, lean: 22, head: 10, legs: { L: { ik: [cz + r * Math.sin(a), cy + r * Math.cos(a)], f: 0 }, R: { ik: [cz - r * Math.sin(a), cy - r * Math.cos(a)], f: 0 } } }); var S = sh(s); s.arms = { L: { ik: [S[0] + 0.38 + 0.12 * Math.sin(a), 1.12], abd: 10 }, R: { ik: [S[0] + 0.38 - 0.12 * Math.sin(a), 1.12], abd: 10 } }; return s; } });
+  add('rope_climb', 'Grimper de corde', CF, 'Dos, bras, gainage', 'Bloquez la corde avec les pieds, poussez avec les jambes puis tirez.', { dur: 3, az: 60, gear: { rope: true }, box: [[0, 2.7, 0], [0, 0.3, 0]], focus: ['upper', 'fore', 'core'], pose: function (p) { var d = C(p); var s = P({ y: L(1.12, 1.42, d), z: -0.22, legs: sym({ ik: [-0.02, L(0.62, 0.62, d)], f: 20 }) }); return at(s, 0.05, L(2.12, 1.95, d), -48); } });
+})();
+
+/* ---------- Matériel des nouveaux mouvements ---------- */
+function mbGear(ctx, m, phase) {
+  var T = ctx.T, g = m.gear || {}, rig = ctx.rig;
+  if (ctx.gear) { ctx.scene.remove(ctx.gear); ctx.gear.traverse(function (o) { if (o.geometry) o.geometry.dispose(); }); ctx.gear = null; }
+  var V = function (a, b, c) { return new T.Vector3(a, b, c); }, hl = V(), hr = V();
+  rig.arms.L.hand.getWorldPosition(hl); rig.arms.R.hand.getWorldPosition(hr);
+  if (m.barAt === 'hips' && ctx.props.barbell) { var hp = V(); rig.pitch.getWorldPosition(hp); ctx.props.barbell.position.set(hp.x, hp.y + 0.13, hp.z); ctx.props.barbell.quaternion.identity(); }
+  if (!m.gear) return;
+  var G = ctx.gear = new T.Group(); ctx.scene.add(G);
+  var M = ctx.gearMats || (ctx.gearMats = { f: new T.MeshStandardMaterial({ color: 0x2b313d, roughness: 0.45, metalness: 0.7 }), c: new T.MeshStandardMaterial({ color: 0xaab0bb, roughness: 0.3, metalness: 0.9 }), p: new T.MeshStandardMaterial({ color: 0x15171d, roughness: 0.65 }), w: new T.MeshStandardMaterial({ color: 0xa8743f, roughness: 0.8 }), r: new T.MeshStandardMaterial({ color: 0xc9a46a, roughness: 0.95 }) });
+  function mesh(geo, mat) { var o = new T.Mesh(geo, mat); o.castShadow = true; o.receiveShadow = true; G.add(o); return o; }
+  function box(x, y, z, w, h, d, mat) { var o = mesh(new T.BoxGeometry(w, h, d), mat || M.f); o.position.set(x, y, z); return o; }
+  function tube(a, b, r, mat) { var d = V().subVectors(b, a), len = d.length() || 1e-4; var o = mesh(new T.CylinderGeometry(r, r, len, 12), mat || M.f); o.position.copy(a).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); return o; }
+  function bench(z, h, len) { box(0, h - 0.04, z, 0.32, 0.08, len, M.p); [-1, 1].forEach(function (s) { box(0, (h - 0.08) / 2, z + s * len * 0.38, 0.06, h - 0.08, 0.06); box(0, 0.02, z + s * len * 0.38, 0.46, 0.04, 0.07); }); }
+  if (g.bench) bench(g.bench.z, g.bench.h, g.bench.w);
+  if (g.incline) { var a = g.incline.a * Math.PI / 180; bench(0.08, 0.45, 0.3); tube(V(0, 0.42, -0.08), V(0, 0.42 + 0.72 * Math.sin(a), -0.08 - 0.72 * Math.cos(a)), 0.09, M.p); tube(V(0, 0.03, -0.45), V(0, 0.65, -0.35), 0.03); }
+  if (g.seat) { bench(g.seat.z - 0.02, 0.47, 0.36); }
+  if (g.box) { box(0, g.box.h / 2, g.box.z, 0.65, g.box.h, 0.5, M.w); }
+  if (g.wallz) { box(0, 1.05, g.wallz.z, 1.0, 2.1, 0.05, ctx.mats.wall); }
+  if (g.pullbar) { var y = g.pullbar.y; tube(V(-0.8, y, 0), V(0.8, y, 0), 0.018, M.c); [-0.8, 0.8].forEach(function (x) { tube(V(x, 0, 0), V(x, y + 0.06, 0), 0.035); box(x, 0.02, 0, 0.1, 0.04, 0.9); }); }
+  if (g.cable) {
+    var c = g.cable, px = c.x || 0, xs = c.grip === 'two' ? [Math.abs(px), -Math.abs(px)] : [px];
+    xs.forEach(function (x) {
+      var zc = c.z + (c.z >= 0 ? 0.14 : -0.14), top = Math.max(2.15, c.y + 0.1);
+      tube(V(x - 0.14, 0, zc), V(x - 0.14, top, zc), 0.03); tube(V(x + 0.14, 0, zc), V(x + 0.14, top, zc), 0.03); tube(V(x - 0.14, top, zc), V(x + 0.14, top, zc), 0.03); box(x, 0.02, zc, 0.5, 0.04, 0.5);
+      for (var i = 0; i < 7; i++) box(x, 0.12 + i * 0.055, zc, 0.22, 0.045, 0.1, M.p);
+      var pul = V(x, c.y, c.z); tube(V(x, c.y, zc), pul, 0.015); var wh = mesh(new T.TorusGeometry(0.045, 0.014, 8, 20), M.c); wh.position.copy(pul); wh.rotation.y = Math.PI / 2;
+      var end, mid = V().addVectors(hl, hr).multiplyScalar(0.5);
+      if (c.grip === 'two') end = x > 0 ? hl : hr;
+      else if (c.grip === 'one') end = px >= 0 && m.gear.cable.y > 1 ? mid : hl;
+      else if (c.grip === 'ankle') { end = V(); rig.legs.R.ankle.getWorldPosition(end); }
+      else end = mid;
+      if (c.grip === 'ankle') tube(V(x - 0.14, 1.05, zc), V(x + 0.14, 1.05, zc), 0.022, M.c);
+      if (c.grip === 'rope') { var k = V().lerpVectors(end, pul, 0.12); tube(pul, k, 0.006, M.c); tube(k, hl, 0.012, M.p); tube(k, hr, 0.012, M.p); }
+      else { tube(pul, end, 0.006, M.c); if (c.grip === 'bar') tube(V(hl.x + 0.06, hl.y, hl.z), V(hr.x - 0.06, hr.y, hr.z), 0.016, M.c); if (c.grip === 'wide') tube(V(hl.x + 0.16, hl.y - 0.04, hl.z), V(hr.x - 0.16, hr.y - 0.04, hr.z), 0.016, M.c); }
+    });
+  }
+  if (g.rower) { var hm = V().addVectors(hl, hr).multiplyScalar(0.5), hp2 = V(); rig.pitch.getWorldPosition(hp2); tube(V(0, 0.24, -0.75), V(0, 0.24, 1.0), 0.035, M.c); box(0, 0.31, hp2.z, 0.3, 0.06, 0.24, M.p); box(0, 0.22, 0.8, 0.4, 0.05, 0.18); var fw = mesh(new T.CylinderGeometry(0.26, 0.26, 0.14, 28), M.f); fw.rotation.z = Math.PI / 2; fw.position.set(0, 0.5, 1.12); [-0.7, 1.1].forEach(function (z) { box(0, 0.11, z, 0.5, 0.22, 0.06); }); tube(V(0, 0.62, 0.95), hm, 0.006, M.c); tube(hl, hr, 0.018, M.p); }
+  if (g.bike) { var a2 = 2 * Math.PI * phase; var fan = mesh(new T.TorusGeometry(0.3, 0.035, 10, 32), M.f); fan.position.set(0, 0.42, 0.72); fan.rotation.y = Math.PI / 2; for (var j = 0; j < 8; j++) { var an = a2 + j * Math.PI / 4; tube(V(0, 0.42, 0.72), V(0, 0.42 + 0.29 * Math.cos(an), 0.72 + 0.29 * Math.sin(an)), 0.018); } box(0, 0.78, -0.16, 0.18, 0.05, 0.28, M.p); tube(V(0, 0.75, -0.16), V(0, 0.34, 0.05), 0.03); tube(V(0, 0.34, 0.05), V(0, 0.42, 0.72), 0.04); box(0, 0.03, -0.3, 0.55, 0.05, 0.07); box(0, 0.03, 0.85, 0.55, 0.05, 0.07); tube(V(0, 0.03, -0.3), V(0, 0.34, 0.05), 0.03); [[hl, 0.24], [hr, -0.24]].forEach(function (h) { tube(V(h[1], 0.42, 0.72), V(h[0].x, h[0].y, h[0].z), 0.018, M.c); }); var fl = V(), fr = V(); rig.legs.L.ankle.getWorldPosition(fl); rig.legs.R.ankle.getWorldPosition(fr); [fl, fr].forEach(function (f) { box(f.x, f.y - 0.07, f.z + 0.04, 0.12, 0.025, 0.14, M.p); tube(V(0, 0.36, 0.22), V(f.x * 0.6, f.y - 0.07, f.z + 0.04), 0.014, M.c); }); }
+  if (g.rope) { tube(V(0, 0.05, 0.04), V(0, 2.75, 0.04), 0.025, M.r); box(0, 2.78, 0, 0.7, 0.07, 0.12); }
+}
 </script>
 <style id="mb-video-share-css">
   .btn-share-video {
@@ -10692,6 +10886,23 @@ var MBCRM = (function () {
   };
 })();
 
+</script>
+<script id="mb-sexe">
+(function () {
+  /* Bouton Femme / Homme pour le personnage 3D (cote coach uniquement). */
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.style.cssText = 'position:fixed;left:10px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:2147483000;padding:8px 12px;border-radius:999px;border:1px solid #3a4256;background:#151a27;color:#fff;font:600 13px system-ui,sans-serif;opacity:.92;display:none';
+  function get() { try { return localStorage.getItem('mb_sexe') === 'h' ? 'h' : 'f'; } catch (e) { return window.MB_SEXE || 'f'; } }
+  function label() { btn.textContent = get() === 'h' ? 'Personnage : Homme' : 'Personnage : Femme'; }
+  btn.onclick = function () { var v = get() === 'h' ? 'f' : 'h'; window.MB_SEXE = v; try { localStorage.setItem('mb_sexe', v); } catch (e) {} label(); if (window.MB3D) MB3D.refreshColors(); };
+  document.body.appendChild(btn); label();
+  /* visible seulement quand une animation 3D est a l'ecran */
+  setInterval(function () {
+    var on = Array.prototype.some.call(document.querySelectorAll('canvas'), function (c) { var r = c.getBoundingClientRect(); return r.width > 80 && r.height > 80 && r.bottom > 0 && r.top < innerHeight && c.offsetParent !== null; });
+    btn.style.display = on ? 'block' : 'none';
+  }, 700);
+})();
 </script>
 </body>
 </html>
